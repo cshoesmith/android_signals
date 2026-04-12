@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
@@ -18,6 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.times
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 
 enum class SignalQuality(val label: String, val color: Color) {
@@ -63,7 +66,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Author: Chris Shoesmith", style = MaterialTheme.typography.bodyMedium)
                 Text("Publish Date: April 12, 2026", style = MaterialTheme.typography.bodyMedium)
-                Text("Version: 1.0.1", style = MaterialTheme.typography.bodyMedium)
+                Text("Version: 1.0.2", style = MaterialTheme.typography.bodyMedium)
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -107,12 +110,23 @@ class MainActivity : ComponentActivity() {
         requestPermissionsIfNecessary()
 
         setContent {
+            var showSplash by remember { mutableStateOf(true) }
+
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(3000)
+                showSplash = false
+            }
+
             MaterialTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    SignalDashboard(viewModel)
+                    if (showSplash) {
+                        AnimatedSplashScreen()
+                    } else {
+                        SignalDashboard(viewModel)
+                    }
                 }
             }
         }
@@ -352,6 +366,55 @@ fun SignalChart(history: List<Int?>) {
                     join = androidx.compose.ui.graphics.StrokeJoin.Round,
                     cap = androidx.compose.ui.graphics.StrokeCap.Round
                 )
+            )
+        }
+    }
+}
+
+@Composable
+fun AnimatedSplashScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        contentAlignment = androidx.compose.ui.Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            // Simple animated logo using scale
+            val infiniteTransition = rememberInfiniteTransition(label = "pulse")
+            val scale by infiniteTransition.animateFloat(
+                initialValue = 1f,
+                targetValue = 1.2f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1000),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "scale"
+            )
+
+            Text(
+                text = "📡",
+                fontSize = 80.sp * scale
+            )
+            
+            Spacer(modifier = Modifier.height(24.dp))
+            
+            Text(
+                "Android Signals",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+            )
+            
+            Spacer(modifier = Modifier.height(8.dp))
+            
+            Text(
+                "by craftbeers.app",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
             )
         }
     }
