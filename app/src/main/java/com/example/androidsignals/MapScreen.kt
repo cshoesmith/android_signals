@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocationOn
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
@@ -139,6 +141,24 @@ fun MapScreen(trackedPath: List<TrackedPoint>) {
                     }
                 }
             }
+        }
+
+        // Center on GPS Position Button
+        FloatingActionButton(
+            onClick = {
+                if (trackedPath.isNotEmpty()) {
+                    val lastPoint = trackedPath.last()
+                    mapView.controller.animateTo(GeoPoint(lastPoint.latitude, lastPoint.longitude))
+                    // Zoom level 15/16 is roughly ~1km view horizontally on a phone screen
+                    mapView.controller.zoomTo(16.0)
+                }
+            },
+            modifier = Modifier
+                .align(androidx.compose.ui.Alignment.BottomEnd)
+                .padding(16.dp),
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+        ) {
+            Icon(Icons.Default.LocationOn, contentDescription = "Center Map")
         }
     }
 }
