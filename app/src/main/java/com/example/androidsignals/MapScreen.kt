@@ -90,22 +90,19 @@ fun MapScreen(trackedPath: List<TrackedPoint>) {
                         }
 
                         val polygon = Polygon().apply {
-                            // 25m radius gives a nice large overlap area for the heatmap effect
-                            val radiusMeters = 25.0
+                            val radiusMeters = when (selectedTarget) {
+                                SignalTarget.WIFI -> 10.0 // ~314 sqm (covers a typical room)
+                                SignalTarget.CELLULAR -> 20.0 // ~1200 sqm (larger urban macro-cell footprint)
+                                SignalTarget.SATELLITE -> 100.0 // ~31,400 sqm (very wide open sky footprint)
+                            }
+                            
                             points = Polygon.pointsAsCircle(GeoPoint(point.latitude, point.longitude), radiusMeters)
-                            
-                            val transparentColor = android.graphics.Color.argb(0, android.graphics.Color.red(colorInt), android.graphics.Color.green(colorInt), android.graphics.Color.blue(colorInt))
-                            
-                            // Radial gradient for fading edge
-                            fillPaint.shader = RadialGradient(
-                                0f, 0f, 100f, // Center and radius relative to screen space rough estimate
-                                intArrayOf(colorInt, transparentColor),
-                                floatArrayOf(0.0f, 1.0f),
-                                Shader.TileMode.CLAMP
-                            )
-                            fillPaint.alpha = 150
-                            
-                            // Disable the hard outline so it looks like a soft heatmap blob
+
+                            fillPaint.color = colorInt
+                            // Lower alpha so overlapping measurements combine into a stronger, averaged heatmap color
+                            fillPaint.alpha = 50 
+
+                            // Disable the outline so the overlapping translucent circles create a truly smooth heatmap cluster without hard edges
                             outlinePaint.color = android.graphics.Color.TRANSPARENT
                             outlinePaint.strokeWidth = 0f
                         }
