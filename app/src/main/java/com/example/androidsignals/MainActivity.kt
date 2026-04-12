@@ -11,9 +11,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -21,6 +25,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.times
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.clipToBounds
 import androidx.core.content.ContextCompat
 
 enum class SignalQuality(val label: String, val color: Color) {
@@ -118,14 +127,23 @@ class MainActivity : ComponentActivity() {
             }
 
             MaterialTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(androidx.compose.ui.graphics.Color.Black)
                 ) {
-                    if (showSplash) {
-                        AnimatedSplashScreen()
-                    } else {
-                        SignalDashboard(viewModel)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(top = 20.dp), // ~3mm lowering
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        if (showSplash) {
+                            AnimatedSplashScreen()
+                        } else {
+                            SignalDashboard(viewModel)
+                        }
                     }
                 }
             }
@@ -168,15 +186,15 @@ fun SignalDashboard(viewModel: MainViewModel) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         var showAboutDialog by remember { mutableStateOf(false) }
+        var showMap by remember { mutableStateOf(false) }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-        ) {
-            Text("Network Signals Dashboard", style = MaterialTheme.typography.titleLarge)
-            IconButton(onClick = { showAboutDialog = true }) {
-                Icon(imageVector = Icons.Default.Info, contentDescription = "About")
+        val isTracking by viewModel.isTracking.collectAsState()
+        val trackedPath by viewModel.trackedPath.collectAsState()
+
+// Automatically keep tracking active while the dashboard is composed
+        LaunchedEffect(Unit) {
+            if (!viewModel.isTracking.value) {
+                viewModel.toggleTracking()
             }
         }
 
@@ -184,18 +202,71 @@ fun SignalDashboard(viewModel: MainViewModel) {
             AboutDialog(onDismiss = { showAboutDialog = false })
         }
 
-        SignalCard(title = "WiFi Signal", state = wifiState)
-        SignalCard(title = "Cellular Signal", state = cellularState)
-        
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            SignalCard(title = "Satellite (NTN) Signal", state = satelliteState)
+        if (showMap) {
+            androidx.activity.compose.BackHandler { showMap = false }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            ) {
+                Text("Signal Coverage Map", style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = { showMap = false }) {
+                    Icon(Icons.Default.Close, contentDescription = "Close Map")
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(Color.Gray.copy(alpha = 0.2f))
+                    .clipToBounds()
+            ) {
+                MapScreen(trackedPath)
+            }
         } else {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Satellite monitoring requires Android 15+",
-                    modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodyMedium
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            ) {
+                Text("Network Signals Dashboard", style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = { showAboutDialog = true }) {
+                    Icon(imageVector = Icons.Default.Info, contentDescription = "About", tint = Color.Gray)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SignalCard(title = "WiFi Signal", state = wifiState)
+                SignalCard(title = "Cellular Signal", state = cellularState)        
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    SignalCard(title = "Satellite (NTN) Signal", state = satelliteState)
+                } else {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Satellite monitoring requires Android 15+",     
+                            modifier = Modifier.padding(16.dp),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = { showMap = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+                    .height(56.dp)
+            ) {
+                Icon(Icons.Default.Place, contentDescription = "Map")
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Open Network Coverage Map", fontSize = 16.sp)
             }
         }
     }
@@ -237,19 +308,6 @@ fun SignalCard(title: String, state: SignalState) {
                 Text("NTN Provider: ${ntn.plmn ?: "Unknown"}", color = Color(0xFF333333), style = MaterialTheme.typography.bodySmall)
             }
             
-            if (state.isConnected && state.linkSpeedDownMbps != null && state.linkSpeedUpMbps != null) {
-                val dlMbps = state.linkSpeedDownMbps
-                val ulMbps = state.linkSpeedUpMbps
-                if (dlMbps > 0 || ulMbps > 0) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Speed: ↓ $dlMbps Mbps  ↑ $ulMbps Mbps",
-                        color = Color(0xFF333333),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-
             Spacer(modifier = Modifier.height(4.dp))
             SignalChart(history = state.history)
         }
@@ -266,6 +324,11 @@ fun SignalChart(history: List<Int?>) {
             .fillMaxWidth()
             .height(60.dp)
             .padding(vertical = 2.dp)
+            .background(
+                color = Color.White.copy(alpha = 0.25f),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+            )
+            .padding(4.dp)
     ) {
         // Y-axis layout for labels
         Column(

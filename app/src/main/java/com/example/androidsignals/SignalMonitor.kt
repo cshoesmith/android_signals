@@ -24,9 +24,7 @@ data class SignalState(
     val isConnected: Boolean = false,
     val description: String = "Unknown",
     val satelliteDetails: SatelliteDetails? = null,
-    val history: List<Int?> = emptyList(),
-    val linkSpeedDownMbps: Int? = null,
-    val linkSpeedUpMbps: Int? = null
+    val history: List<Int?> = emptyList()
 )
 
 enum class SignalType {
@@ -61,21 +59,11 @@ class SignalMonitor(private val context: Context) {
                 val rssi = wifiInfo.rssi
                 val isConnected = rssi != -127 && wifiInfo.networkId != -1
                 
-                var dlSpeed: Int? = null
-                var ulSpeed: Int? = null
-                
-                if (isConnected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    dlSpeed = wifiInfo.rxLinkSpeedMbps
-                    ulSpeed = wifiInfo.txLinkSpeedMbps
-                }
-
                 trySend(SignalState(
                     type = SignalType.WIFI,
                     strengthDbm = if (isConnected) rssi else null,
                     isConnected = isConnected,
-                    description = if (isConnected) "Connected to SSID: ${wifiInfo.ssid ?: "Unknown"}" else "Disconnected",
-                    linkSpeedDownMbps = dlSpeed,
-                    linkSpeedUpMbps = ulSpeed
+                    description = if (isConnected) "Connected to SSID: ${wifiInfo.ssid ?: "Unknown"}" else "Disconnected"
                 ))
             }
         }
@@ -119,18 +107,6 @@ class SignalMonitor(private val context: Context) {
                 // Find registered cell info
                 val registeredCell = allCellInfo.firstOrNull { it.isRegistered }
                 
-                var dlSpeed: Int? = null
-                var ulSpeed: Int? = null
-                
-                // Get bandwidth estimation from active network if it matches cell/satellite transport
-                connectivityManager.allNetworks.forEach { net ->
-                    val caps = connectivityManager.getNetworkCapabilities(net)
-                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-                        dlSpeed = caps.linkDownstreamBandwidthKbps / 1000
-                        ulSpeed = caps.linkUpstreamBandwidthKbps / 1000
-                    }
-                }
-
                 if (registeredCell != null) {
                     var dbm: Int? = null
                     
@@ -154,9 +130,7 @@ class SignalMonitor(private val context: Context) {
                         strengthDbm = dbm,
                         isConnected = true,
                         description = connDetails,
-                        satelliteDetails = if (isSatellite) SatelliteDetails(plmn = telephonyManager.networkOperator, isNtn = true) else null,
-                        linkSpeedDownMbps = dlSpeed,
-                        linkSpeedUpMbps = ulSpeed
+                        satelliteDetails = if (isSatellite) SatelliteDetails(plmn = telephonyManager.networkOperator, isNtn = true) else null
                     ))
                 } else {
                     trySend(SignalState(
