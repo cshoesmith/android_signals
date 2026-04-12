@@ -75,7 +75,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Author: Chris Shoesmith", style = MaterialTheme.typography.bodyMedium)
                 Text("Publish Date: April 12, 2026", style = MaterialTheme.typography.bodyMedium)
-                Text("Version: 1.0.2", style = MaterialTheme.typography.bodyMedium)
+                Text("Version: 1.0.3", style = MaterialTheme.typography.bodyMedium)
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -221,7 +221,7 @@ fun SignalDashboard(viewModel: MainViewModel) {
                     .background(Color.Gray.copy(alpha = 0.2f))
                     .clipToBounds()
             ) {
-                MapScreen(trackedPath)
+                MapScreen(trackedPath, wifiState, cellularState, satelliteState)
             }
         } else {
             Row(

@@ -10,7 +10,7 @@ class SignalDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
 
     companion object {
         private const val DATABASE_NAME = "signals_cache.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         private const val TABLE_SIGNALS = "tracked_signals"
 
         private const val COL_ID = "id"
@@ -21,6 +21,8 @@ class SignalDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
         private const val COL_WIFI = "wifi"
         private const val COL_CELL = "cell"
         private const val COL_SAT = "sat"
+        private const val COL_WIFI_NET = "wifi_net"
+        private const val COL_CELL_NET = "cell_net"
         private const val COL_TIMESTAMP = "timestamp"
     }
 
@@ -34,6 +36,8 @@ class SignalDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
                 + "$COL_WIFI INTEGER,"
                 + "$COL_CELL INTEGER,"
                 + "$COL_SAT INTEGER,"
+                + "$COL_WIFI_NET TEXT,"
+                + "$COL_CELL_NET TEXT,"
                 + "$COL_TIMESTAMP INTEGER,"
                 + "UNIQUE($COL_LAT_GRID, $COL_LON_GRID))")
         db.execSafely(createTable)
@@ -54,7 +58,7 @@ class SignalDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
         val currentTime = System.currentTimeMillis()
 
         // Check if data already exists for this grid box
-        val cursor = db.query(TABLE_SIGNALS, arrayOf(COL_WIFI, COL_CELL, COL_SAT),
+        val cursor = db.query(TABLE_SIGNALS, arrayOf(COL_WIFI, COL_CELL, COL_SAT, COL_WIFI_NET, COL_CELL_NET),
             "$COL_LAT_GRID=? AND $COL_LON_GRID=?", arrayOf(latGrid.toString(), lonGrid.toString()),
             null, null, null)
 
@@ -66,9 +70,12 @@ class SignalDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
             val oldWifi = if (cursor.isNull(0)) null else cursor.getInt(0)
             val oldCell = if (cursor.isNull(1)) null else cursor.getInt(1)
             val oldSat = if (cursor.isNull(2)) null else cursor.getInt(2)
+            val oldWifiNet = if (cursor.isNull(3)) null else cursor.getString(3)
+            val oldCellNet = if (cursor.isNull(4)) null else cursor.getString(4)
 
             // If ANY signal varies from the existing cache, we consider it different
-            if (oldWifi != point.wifiStrength || oldCell != point.cellStrength || oldSat != point.satelliteStrength) {
+            if (oldWifi != point.wifiStrength || oldCell != point.cellStrength || oldSat != point.satelliteStrength
+                || oldWifiNet != point.wifiNetwork || oldCellNet != point.cellNetwork) {
                 isDifferent = true
             }
         }
@@ -84,6 +91,8 @@ class SignalDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
                 put(COL_WIFI, point.wifiStrength)
                 put(COL_CELL, point.cellStrength)
                 put(COL_SAT, point.satelliteStrength)
+                put(COL_WIFI_NET, point.wifiNetwork)
+                put(COL_CELL_NET, point.cellNetwork)
                 put(COL_TIMESTAMP, currentTime)
             }
             db.insert(TABLE_SIGNALS, null, values)
@@ -96,6 +105,8 @@ class SignalDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
                 put(COL_WIFI, point.wifiStrength)
                 put(COL_CELL, point.cellStrength)
                 put(COL_SAT, point.satelliteStrength)
+                put(COL_WIFI_NET, point.wifiNetwork)
+                put(COL_CELL_NET, point.cellNetwork)
                 put(COL_TIMESTAMP, currentTime)
             }
             db.update(TABLE_SIGNALS, values, "$COL_LAT_GRID=? AND $COL_LON_GRID=?", arrayOf(latGrid.toString(), lonGrid.toString()))
@@ -109,7 +120,7 @@ class SignalDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
 
     fun getAllPoints(): List<TrackedPoint> {
         val points = mutableListOf<TrackedPoint>()
-        val query = "SELECT $COL_LAT, $COL_LON, $COL_WIFI, $COL_CELL, $COL_SAT FROM $TABLE_SIGNALS"
+        val query = "SELECT $COL_LAT, $COL_LON, $COL_WIFI, $COL_CELL, $COL_SAT, $COL_WIFI_NET, $COL_CELL_NET FROM $TABLE_SIGNALS"
         val db = this.readableDatabase
         val cursor = db.rawQuery(query, null)
 
@@ -118,13 +129,17 @@ class SignalDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABAS
                 val wifi = if (cursor.isNull(2)) null else cursor.getInt(2)
                 val cell = if (cursor.isNull(3)) null else cursor.getInt(3)
                 val sat = if (cursor.isNull(4)) null else cursor.getInt(4)
+                val wifiNet = if (cursor.isNull(5)) null else cursor.getString(5)
+                val cellNet = if (cursor.isNull(6)) null else cursor.getString(6)
 
                 points.add(TrackedPoint(
                     latitude = cursor.getDouble(0),
                     longitude = cursor.getDouble(1),
                     wifiStrength = wifi,
                     cellStrength = cell,
-                    satelliteStrength = sat
+                    satelliteStrength = sat,
+                    wifiNetwork = wifiNet,
+                    cellNetwork = cellNet
                 ))
             } while (cursor.moveToNext())
         }

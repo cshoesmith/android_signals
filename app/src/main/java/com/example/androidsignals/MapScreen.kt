@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -19,12 +20,110 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Polygon
 
-enum class SignalTarget { WIFI, CELLULAR, SATELLITE }
+import org.osmdroid.views.overlay.Overlay
+
+class HeatmapOverlay(private val points: List<TrackedPoint>, private val target: SignalTarget) : Overlay() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    override fun draw(canvas: android.graphics.Canvas, mapView: MapView, shadow: Boolean) {
+        if (shadow || points.isEmpty()) return
+        
+        val projection = mapView.projection
+        val screenPt = android.graphics.Point()
+        val boundingBox = projection.boundingBox // Only draw points currently visible on screen
+
+        // Use larger radii for the radar-cloud blend effect
+        val baseRadiusMeters = when (target) {
+            SignalTarget.WIFI -> 30f
+            SignalTarget.MOBILE -> 60f
+            SignalTarget.SATELLITE -> 300f
+        }
+
+        points.forEach { point ->
+            if (!boundingBox.contains(point.latitude, point.longitude)) return@forEach
+
+            val valToUse = when (target) {
+                SignalTarget.WIFI -> point.wifiStrength
+                SignalTarget.MOBILE -> point.cellStrength
+                SignalTarget.SATELLITE -> point.satelliteStrength
+            } ?: return@forEach
+
+            val colorInt = when (target) {
+                SignalTarget.WIFI -> when {
+                    valToUse >= -60 -> android.graphics.Color.GREEN
+                    valToUse >= -70 -> android.graphics.Color.YELLOW
+                    valToUse >= -80 -> android.graphics.Color.rgb(255, 165, 0)
+                    else -> android.graphics.Color.RED
+                }
+                SignalTarget.MOBILE -> when {
+                    valToUse >= -85 -> android.graphics.Color.GREEN
+                    valToUse >= -95 -> android.graphics.Color.YELLOW
+                    valToUse >= -105 -> android.graphics.Color.rgb(255, 165, 0)
+                    else -> android.graphics.Color.RED
+                }
+                SignalTarget.SATELLITE -> when {
+                    valToUse >= -95 -> android.graphics.Color.GREEN
+                    valToUse >= -105 -> android.graphics.Color.YELLOW
+                    valToUse >= -115 -> android.graphics.Color.rgb(255, 165, 0)
+                    else -> android.graphics.Color.RED
+                }
+            }
+
+            projection.toPixels(GeoPoint(point.latitude, point.longitude), screenPt)
+            
+            var radiusPx = projection.metersToEquatorPixels(baseRadiusMeters)
+            // Ensure the weather radar blob remains visible even when heavily zoomed out 
+            radiusPx = maxOf(radiusPx, 50f) 
+
+            paint.shader = RadialGradient(
+                screenPt.x.toFloat(), screenPt.y.toFloat(), radiusPx,
+                colorInt, android.graphics.Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+            paint.alpha = 160 // Allow overlapping radial intensities to sum naturally
+
+            canvas.drawCircle(screenPt.x.toFloat(), screenPt.y.toFloat(), radiusPx, paint)
+        }
+    }
+}
+
+enum class SignalTarget { WIFI, MOBILE, SATELLITE }
 
 @Composable
-fun MapScreen(trackedPath: List<TrackedPoint>) {
+fun MapScreen(
+    trackedPath: List<TrackedPoint>,
+    wifiState: SignalState,
+    mobileState: SignalState,
+    satelliteState: SignalState
+) {
     val context = LocalContext.current
-    var selectedTarget by remember { mutableStateOf(SignalTarget.CELLULAR) }
+    var selectedTarget by remember { mutableStateOf(SignalTarget.MOBILE) }
+    var selectedNetworkFilter by remember { mutableStateOf<String?>(null) }
+
+    val filteredPath = remember(trackedPath, selectedTarget, selectedNetworkFilter) {
+        if (selectedNetworkFilter == null) {
+            trackedPath
+        } else {
+            trackedPath.filter { point ->
+                when (selectedTarget) {
+                    SignalTarget.WIFI -> point.wifiNetwork == selectedNetworkFilter
+                    SignalTarget.MOBILE -> point.cellNetwork == selectedNetworkFilter
+                    SignalTarget.SATELLITE -> true // No network filtering for Satellite yet
+                }
+            }
+        }
+    }
+
+    val availableNetworks = remember(trackedPath, selectedTarget) {
+        val uniqueNets = when (selectedTarget) {
+            SignalTarget.WIFI -> trackedPath.mapNotNull { it.wifiNetwork }.distinct()
+            SignalTarget.MOBILE -> trackedPath.mapNotNull { it.cellNetwork }.distinct()
+            SignalTarget.SATELLITE -> emptyList()
+        }
+        uniqueNets.sorted()
+    }
 
     // Initialize osmdroid
     val sharedPreferences = context.getSharedPreferences("osmdroid", Context.MODE_PRIVATE)
@@ -58,57 +157,9 @@ fun MapScreen(trackedPath: List<TrackedPoint>) {
             update = { map ->
                 map.overlays.clear()
 
-                // Draw larger points with a blurry radial gradient for a heatmap effect
-                // They will overlap and create a smooth visual average
-                trackedPath.forEach { point ->
-                    val signalValue = when (selectedTarget) {
-                        SignalTarget.WIFI -> point.wifiStrength
-                        SignalTarget.CELLULAR -> point.cellStrength
-                        SignalTarget.SATELLITE -> point.satelliteStrength
-                    }
+                // Add the custom RadialGradient overlay applying to the filtered path
+                map.overlays.add(HeatmapOverlay(filteredPath, selectedTarget))
 
-                    if (signalValue != null) {
-                        val colorInt = when (selectedTarget) {
-                            SignalTarget.WIFI -> when {
-                                signalValue >= -60 -> android.graphics.Color.GREEN
-                                signalValue >= -70 -> android.graphics.Color.YELLOW
-                                signalValue >= -80 -> android.graphics.Color.rgb(255, 165, 0)
-                                else -> android.graphics.Color.RED
-                            }
-                            SignalTarget.CELLULAR -> when {
-                                signalValue >= -85 -> android.graphics.Color.GREEN
-                                signalValue >= -95 -> android.graphics.Color.YELLOW
-                                signalValue >= -105 -> android.graphics.Color.rgb(255, 165, 0)
-                                else -> android.graphics.Color.RED
-                            }
-                            SignalTarget.SATELLITE -> when {
-                                signalValue >= -95 -> android.graphics.Color.GREEN
-                                signalValue >= -105 -> android.graphics.Color.YELLOW
-                                signalValue >= -115 -> android.graphics.Color.rgb(255, 165, 0)
-                                else -> android.graphics.Color.RED
-                            }
-                        }
-
-                        val polygon = Polygon().apply {
-                            val radiusMeters = when (selectedTarget) {
-                                SignalTarget.WIFI -> 10.0 // ~314 sqm (covers a typical room)
-                                SignalTarget.CELLULAR -> 20.0 // ~1200 sqm (larger urban macro-cell footprint)
-                                SignalTarget.SATELLITE -> 100.0 // ~31,400 sqm (very wide open sky footprint)
-                            }
-                            
-                            points = Polygon.pointsAsCircle(GeoPoint(point.latitude, point.longitude), radiusMeters)
-
-                            fillPaint.color = colorInt
-                            // Lower alpha so overlapping measurements combine into a stronger, averaged heatmap color
-                            fillPaint.alpha = 50 
-
-                            // Disable the outline so the overlapping translucent circles create a truly smooth heatmap cluster without hard edges
-                            outlinePaint.color = android.graphics.Color.TRANSPARENT
-                            outlinePaint.strokeWidth = 0f
-                        }
-                        map.overlays.add(polygon)
-                    }
-                }
                 map.invalidate()
             }
         )
@@ -126,15 +177,82 @@ fun MapScreen(trackedPath: List<TrackedPoint>) {
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
                 shadowElevation = 4.dp
             ) {
-                Row(modifier = Modifier.padding(4.dp)) {
-                    SignalTarget.values().forEach { target ->
-                        val isSelected = target == selectedTarget
-                        androidx.compose.material3.FilterChip(
-                            selected = isSelected,
-                            onClick = { selectedTarget = target },
-                            label = { Text(target.name) },
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
+                Column(
+                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Row(modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 0.dp)) {
+                        SignalTarget.values().forEach { target ->
+                            val isSelected = target == selectedTarget
+                            
+                            androidx.compose.material3.FilterChip(
+                                selected = isSelected,
+                                onClick = { 
+                                    selectedTarget = target
+                                    selectedNetworkFilter = null 
+                                },
+                                label = { Text(target.name) },
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+                    
+                    var expanded by remember { mutableStateOf(false) }
+
+                    // We always want to show the filter button if there are any networks recorded on the map,
+                    // or fallback to the current live network text if nothing is cached yet.
+                    val liveNetworkText = when (selectedTarget) {
+                        SignalTarget.WIFI -> wifiState.description.replace("Connected to SSID: ", "").replace("\"", "")
+                        SignalTarget.MOBILE -> mobileState.description.substringBefore(" (").replace("Connected to ", "")
+                        SignalTarget.SATELLITE -> satelliteState.description.substringBefore(" (").replace("Connected to ", "")
+                    }
+                    
+                    val textToShow = if (selectedNetworkFilter != null) {
+                        selectedNetworkFilter
+                    } else if (availableNetworks.size == 1) {
+                        availableNetworks.first()
+                    } else if (availableNetworks.isNotEmpty()) {
+                        "All Networks (${availableNetworks.size})"
+                    } else if (liveNetworkText.isNotBlank() && liveNetworkText != "Disconnected" && liveNetworkText != "Unknown") {
+                        liveNetworkText
+                    } else {
+                        "No Networks"
+                    }
+
+                    if (textToShow != null && textToShow != "No Networks") {
+                        Box {
+                            Text(
+                                text = textToShow,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(bottom = 8.dp)
+                                    .clickable(onClick = { expanded = true })
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                            
+                            DropdownMenu(
+                                expanded = expanded,
+                                onDismissRequest = { expanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    onClick = {
+                                        selectedNetworkFilter = null
+                                        expanded = false
+                                    },
+                                    text = { Text("All Networks") }
+                                )
+                                availableNetworks.forEach { netName ->
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            selectedNetworkFilter = netName
+                                            expanded = false
+                                        },
+                                        text = { Text(netName) }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

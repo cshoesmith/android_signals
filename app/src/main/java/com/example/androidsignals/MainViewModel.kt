@@ -16,7 +16,9 @@ data class TrackedPoint(
     val longitude: Double,
     val wifiStrength: Int?,
     val cellStrength: Int?,
-    val satelliteStrength: Int?
+    val satelliteStrength: Int?,
+    val wifiNetwork: String?,
+    val cellNetwork: String?
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -99,9 +101,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             longitude = loc.longitude,
             wifiStrength = _wifiState.value.strengthDbm,
             cellStrength = _cellularState.value.strengthDbm,
-            satelliteStrength = _satelliteState.value.strengthDbm
+            satelliteStrength = _satelliteState.value.strengthDbm,
+            wifiNetwork = if (_wifiState.value.isConnected) _wifiState.value.description.replace("Connected to SSID: ", "").replace("\"", "") else null,
+            cellNetwork = if (_cellularState.value.isConnected) _cellularState.value.description.substringBefore(" (").replace("Connected to ", "") else null
         )
-        
+
         // Store to cache asynchronously and then update the UI trace
         viewModelScope.launch(Dispatchers.IO) {
             dbHelper.insertOrUpdateSignal(newPoint)
