@@ -1,72 +1,88 @@
 package com.example.androidsignals
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.times
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.times
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 
-enum class SignalQuality(val label: String, val color: Color) {
-    EXCELLENT("Excellent", Color(0xFF81C784)), // Green
-    GOOD("Good", Color(0xFFDCE775)),      // Light Green / Yellowish
-    BAD("Bad", Color(0xFFFFB74D)),        // Orange
-    TERRIBLE("Terrible", Color(0xFFE57373)), // Red
-    NONE("None", Color(0xFFE0E0E0))       // Gray
-}
-
-fun determineSignalQuality(type: SignalType, dbm: Int?, isConnected: Boolean): SignalQuality {
-    if (!isConnected || dbm == null) return SignalQuality.NONE
-    return when (type) {
-        SignalType.WIFI -> when {
-            dbm >= -50 -> SignalQuality.EXCELLENT
-            dbm >= -60 -> SignalQuality.GOOD
-            dbm >= -70 -> SignalQuality.BAD
-            else -> SignalQuality.TERRIBLE
+@Composable
+fun AndroidSignalsTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    val colorScheme = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        SignalType.CELLULAR -> when {
-            dbm >= -85 -> SignalQuality.EXCELLENT
-            dbm >= -95 -> SignalQuality.GOOD
-            dbm >= -105 -> SignalQuality.BAD
-            else -> SignalQuality.TERRIBLE
-        }
-        SignalType.SATELLITE -> when {
-            dbm >= -95 -> SignalQuality.EXCELLENT
-            dbm >= -105 -> SignalQuality.GOOD
-            dbm >= -115 -> SignalQuality.BAD
-            else -> SignalQuality.TERRIBLE
-        }
+        darkTheme -> darkColorScheme()
+        else -> lightColorScheme()
     }
+    MaterialTheme(colorScheme = colorScheme, content = content)
 }
 
 @Composable
 fun AboutDialog(onDismiss: () -> Unit) {
-    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val versionName = remember(context) {
+        try {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.4"
+        } catch (_: Exception) {
+            "1.0.4"
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -74,8 +90,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Author: Chris Shoesmith", style = MaterialTheme.typography.bodyMedium)
-                Text("Publish Date: April 12, 2026", style = MaterialTheme.typography.bodyMedium)
-                Text("Version: 1.0.3", style = MaterialTheme.typography.bodyMedium)
+                Text("Version: $versionName", style = MaterialTheme.typography.bodyMedium)
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -87,7 +102,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         "License: MIT License",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
-                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
+                        textDecoration = TextDecoration.Underline
                     )
                 }
             }
@@ -100,53 +115,120 @@ fun AboutDialog(onDismiss: () -> Unit) {
     )
 }
 
+@Composable
+fun ClearHistoryDialog(
+    pointCount: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Clear Map History?") },
+        text = {
+            Text(
+                "This will permanently delete all $pointCount mapped signal cells from local storage."
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Clear", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
 
     private val requestPermissionLauncher = registerForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+        ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        if (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true || 
-            permissions[Manifest.permission.READ_PHONE_STATE] == true) {
+        if (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            permissions[Manifest.permission.READ_PHONE_STATE] == true
+        ) {
             viewModel.startMonitoring()
         }
     }
 
+    private val requestNotificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        // Start foreground tracking service regardless; Android allows foreground services even if notification is muted
+        SignalTrackingService.start(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
+        enableEdgeToEdge()
+
+        configureOsmdroid(this)
         requestPermissionsIfNecessary()
 
         setContent {
-            var showSplash by remember { mutableStateOf(true) }
+            val darkTheme = isSystemInDarkTheme()
+            val showSplash by viewModel.showSplash.collectAsState()
 
-            LaunchedEffect(Unit) {
-                kotlinx.coroutines.delay(3000)
-                showSplash = false
+            LaunchedEffect(showSplash) {
+                if (showSplash) {
+                    delay(1200L)
+                    viewModel.dismissSplash()
+                }
             }
 
-            MaterialTheme {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(androidx.compose.ui.graphics.Color.Black)
+            AndroidSignalsTheme(darkTheme = darkTheme) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                            .padding(top = 20.dp), // ~3mm lowering
-                        color = MaterialTheme.colorScheme.background
-                    ) {
-                        if (showSplash) {
-                            AnimatedSplashScreen()
-                        } else {
-                            SignalDashboard(viewModel)
-                        }
+                    if (showSplash) {
+                        AnimatedSplashScreen(onSkip = { viewModel.dismissSplash() })
+                    } else {
+                        SignalDashboard(
+                            viewModel = viewModel,
+                            isDarkTheme = darkTheme,
+                            onToggleBackgroundTracking = { enable ->
+                                handleBackgroundTrackingToggle(enable)
+                            }
+                        )
                     }
                 }
             }
+        }
+    }
+
+    private fun handleBackgroundTrackingToggle(enable: Boolean) {
+        if (!enable) {
+            SignalTrackingService.stop(this)
+            return
+        }
+
+        val hasLocation = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasLocation) {
+            Toast.makeText(this, "Location permission is required for background tracking", Toast.LENGTH_SHORT).show()
+            requestPermissionsIfNecessary()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            SignalTrackingService.start(this)
         }
     }
 
@@ -172,11 +254,39 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun SignalDashboard(viewModel: MainViewModel) {
+fun SignalDashboard(
+    viewModel: MainViewModel,
+    isDarkTheme: Boolean,
+    onToggleBackgroundTracking: (Boolean) -> Unit
+) {
     val wifiState by viewModel.wifiState.collectAsState()
     val cellularState by viewModel.cellularState.collectAsState()
     val satelliteState by viewModel.satelliteState.collectAsState()
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val isTracking by viewModel.isTracking.collectAsState()
+    val isBackgroundRunning by viewModel.isBackgroundServiceRunning.collectAsState()
+    val trackedPath by viewModel.trackedPath.collectAsState()
+    val context = LocalContext.current
+
+    var showAboutDialog by remember { mutableStateOf(false) }
+    var showClearDialog by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showMap by remember { mutableStateOf(false) }
+
+    if (showAboutDialog) {
+        AboutDialog(onDismiss = { showAboutDialog = false })
+    }
+
+    if (showClearDialog) {
+        ClearHistoryDialog(
+            pointCount = trackedPath.size,
+            onConfirm = {
+                viewModel.clearTracking()
+                showClearDialog = false
+                Toast.makeText(context, "Map history cleared", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showClearDialog = false }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -185,40 +295,34 @@ fun SignalDashboard(viewModel: MainViewModel) {
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        var showAboutDialog by remember { mutableStateOf(false) }
-        var showMap by remember { mutableStateOf(false) }
-
-        val isTracking by viewModel.isTracking.collectAsState()
-        val trackedPath by viewModel.trackedPath.collectAsState()
-
-// Automatically keep tracking active while the dashboard is composed
-        LaunchedEffect(Unit) {
-            if (!viewModel.isTracking.value) {
-                viewModel.toggleTracking()
-            }
-        }
-
-        if (showAboutDialog) {
-            AboutDialog(onDismiss = { showAboutDialog = false })
-        }
-
         if (showMap) {
-            androidx.activity.compose.BackHandler { showMap = false }
+            BackHandler { showMap = false }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Signal Coverage Map", style = MaterialTheme.typography.titleLarge)
-                IconButton(onClick = { showMap = false }) {
-                    Icon(Icons.Default.Close, contentDescription = "Close Map")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            if (!SignalExporter.shareExport(context, trackedPath, ExportFormat.GEOJSON)) {
+                                Toast.makeText(context, "No mapped points to export yet", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = "Export GeoJSON")
+                    }
+                    IconButton(onClick = { showMap = false }) {
+                        Icon(Icons.Default.Close, contentDescription = "Close Map")
+                    }
                 }
             }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .background(Color.Gray.copy(alpha = 0.2f))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clipToBounds()
             ) {
                 MapScreen(trackedPath, wifiState, cellularState, satelliteState)
@@ -227,11 +331,95 @@ fun SignalDashboard(viewModel: MainViewModel) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Network Signals Dashboard", style = MaterialTheme.typography.titleLarge)
-                IconButton(onClick = { showAboutDialog = true }) {
-                    Icon(imageVector = Icons.Default.Info, contentDescription = "About", tint = Color.Gray)
+                Text("Network Signals", style = MaterialTheme.typography.titleLarge)
+                Box {
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "More options"
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Export CSV (${trackedPath.size})") },
+                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                            onClick = {
+                                showMenu = false
+                                if (!SignalExporter.shareExport(context, trackedPath, ExportFormat.CSV)) {
+                                    Toast.makeText(context, "No mapped points to export yet", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Export GeoJSON (${trackedPath.size})") },
+                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                            onClick = {
+                                showMenu = false
+                                if (!SignalExporter.shareExport(context, trackedPath, ExportFormat.GEOJSON)) {
+                                    Toast.makeText(context, "No mapped points to export yet", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Clear Map History") },
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                            enabled = trackedPath.isNotEmpty(),
+                            onClick = {
+                                showMenu = false
+                                showClearDialog = true
+                            }
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("About") },
+                            leadingIcon = { Icon(Icons.Default.Info, contentDescription = null) },
+                            onClick = {
+                                showMenu = false
+                                showAboutDialog = true
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Tracking & Background Logging Controls
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = isTracking,
+                        onClick = { viewModel.toggleTracking() },
+                        label = { Text(if (isTracking) "Logging On" else "Logging Paused") }
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Background",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Switch(
+                            checked = isBackgroundRunning,
+                            onCheckedChange = onToggleBackgroundTracking
+                        )
+                    }
                 }
             }
 
@@ -241,15 +429,15 @@ fun SignalDashboard(viewModel: MainViewModel) {
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SignalCard(title = "WiFi Signal", state = wifiState)
-                SignalCard(title = "Cellular Signal", state = cellularState)        
+                SignalCard(title = "Wi-Fi Signal", state = wifiState, isDarkTheme = isDarkTheme)
+                SignalCard(title = "Cellular Signal", state = cellularState, isDarkTheme = isDarkTheme)
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                    SignalCard(title = "Satellite (NTN) Signal", state = satelliteState)
+                    SignalCard(title = "Satellite (NTN) Signal", state = satelliteState, isDarkTheme = isDarkTheme)
                 } else {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = "Satellite monitoring requires Android 15+",     
+                            text = "Satellite monitoring requires Android 15+",
                             modifier = Modifier.padding(16.dp),
                             style = MaterialTheme.typography.bodyMedium
                         )
@@ -261,63 +449,94 @@ fun SignalDashboard(viewModel: MainViewModel) {
                 onClick = { showMap = true },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp)
-                    .height(56.dp)
+                    .padding(vertical = 4.dp)
+                    .height(54.dp)
             ) {
                 Icon(Icons.Default.Place, contentDescription = "Map")
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Open Network Coverage Map", fontSize = 16.sp)
+                val suffix = if (trackedPath.isNotEmpty()) " (${trackedPath.size})" else ""
+                Text("Open Network Coverage Map$suffix", fontSize = 16.sp)
             }
         }
     }
 }
 
 @Composable
-fun SignalCard(title: String, state: SignalState) {
+fun SignalCard(title: String, state: SignalState, isDarkTheme: Boolean) {
     val quality = determineSignalQuality(state.type, state.strengthDbm, state.isConnected)
+    val contentColor = if (isDarkTheme) Color.White else Color.Black
+    val secondaryColor = contentColor.copy(alpha = 0.78f)
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = quality.color)
+        colors = CardDefaults.cardColors(containerColor = quality.cardColor(isDarkTheme))
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = Color.Black)
+                Text(title, style = MaterialTheme.typography.titleMedium, color = contentColor)
                 Text(
                     text = state.strengthDbm?.let { "$it dBm" } ?: "N/A",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.Black
+                    color = contentColor
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
-            
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Status: ${quality.label}", color = Color.Black, style = MaterialTheme.typography.bodyMedium)
-                Text(if (state.isConnected) "Connected" else "Disconnected", color = Color.Black, style = MaterialTheme.typography.bodySmall)
+                Text("Status: ${quality.label}", color = contentColor, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (state.isConnected) "Connected" else "Disconnected",
+                    color = secondaryColor,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
-            
-            Text("Details: ${state.description}", color = Color.Black, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+
+            Text(
+                text = "Details: ${state.description}",
+                color = contentColor,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
 
             state.satelliteDetails?.let { ntn ->
-                Text("NTN Provider: ${ntn.plmn ?: "Unknown"}", color = Color(0xFF333333), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = "NTN Provider: ${ntn.plmn ?: "Unknown"}",
+                    color = secondaryColor,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
-            
+
+            if (state.isConnected && (state.linkSpeedDownMbps != null || state.linkSpeedUpMbps != null)) {
+                val dlMbps = state.linkSpeedDownMbps ?: 0
+                val ulMbps = state.linkSpeedUpMbps ?: 0
+                if (dlMbps > 0 || ulMbps > 0) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Speed: ↓ $dlMbps Mbps  ↑ $ulMbps Mbps",
+                        color = secondaryColor,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(4.dp))
-            SignalChart(history = state.history)
+            SignalChart(history = state.history, contentColor = contentColor, isDarkTheme = isDarkTheme)
         }
     }
 }
 
 @Composable
-fun SignalChart(history: List<Int?>) {
+fun SignalChart(history: List<Int?>, contentColor: Color, isDarkTheme: Boolean) {
     val minDbm = -130f
     val maxDbm = -30f
+    val chartBg = if (isDarkTheme) Color.Black.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.25f)
 
     Box(
         modifier = Modifier
@@ -325,56 +544,53 @@ fun SignalChart(history: List<Int?>) {
             .height(60.dp)
             .padding(vertical = 2.dp)
             .background(
-                color = Color.White.copy(alpha = 0.25f),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+                color = chartBg,
+                shape = RoundedCornerShape(8.dp)
             )
             .padding(4.dp)
     ) {
-        // Y-axis layout for labels
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .align(androidx.compose.ui.Alignment.CenterEnd),
+                .align(Alignment.CenterEnd),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("-30", color = Color.Black.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
-            Text("-80", color = Color.Black.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
-            Text("-130", color = Color.Black.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
+            Text("-30", color = contentColor.copy(alpha = 0.65f), style = MaterialTheme.typography.labelSmall)
+            Text("-80", color = contentColor.copy(alpha = 0.65f), style = MaterialTheme.typography.labelSmall)
+            Text("-130", color = contentColor.copy(alpha = 0.65f), style = MaterialTheme.typography.labelSmall)
         }
 
-        androidx.compose.foundation.Canvas(
+        Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(end = 32.dp, top = 8.dp, bottom = 8.dp) // Leave right margin for text
+                .padding(end = 32.dp, top = 8.dp, bottom = 8.dp)
         ) {
             val width = size.width
             val height = size.height
 
-            // Draw dashed background grid lines
             listOf(-30f, -80f, -130f).forEach { level ->
                 val y = height - ((level - minDbm) / (maxDbm - minDbm)) * height
                 drawLine(
-                    color = Color.Black.copy(alpha = 0.15f),
-                    start = androidx.compose.ui.geometry.Offset(0f, y),
-                    end = androidx.compose.ui.geometry.Offset(width, y),
+                    color = contentColor.copy(alpha = 0.18f),
+                    start = Offset(0f, y),
+                    end = Offset(width, y),
                     strokeWidth = 1.dp.toPx(),
-                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 10f))
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f))
                 )
             }
 
             if (history.isEmpty()) return@Canvas
 
-            val path = androidx.compose.ui.graphics.Path()
-            val fillPath = androidx.compose.ui.graphics.Path()
-            val stepX = width / 59f // Fit exactly 60 points max 
+            val path = Path()
+            val fillPath = Path()
+            val stepX = width / 59f
 
             var started = false
             var lastX = -1f
 
             history.forEachIndexed { index, dbm ->
-                // Shift graph so the rightmost point is always the newest measurement
                 val x = width - ((history.size - 1 - index) * stepX)
-                
+
                 if (dbm != null) {
                     val y = height - ((dbm.toFloat().coerceIn(minDbm, maxDbm) - minDbm) / (maxDbm - minDbm)) * height
 
@@ -394,8 +610,8 @@ fun SignalChart(history: List<Int?>) {
                         fillPath.close()
                         drawPath(
                             path = fillPath,
-                            brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                                colors = listOf(Color.Black.copy(alpha = 0.2f), Color.Transparent),
+                            brush = Brush.verticalGradient(
+                                colors = listOf(contentColor.copy(alpha = 0.22f), Color.Transparent),
                                 startY = 0f,
                                 endY = height
                             )
@@ -409,25 +625,23 @@ fun SignalChart(history: List<Int?>) {
             if (started) {
                 fillPath.lineTo(lastX, height)
                 fillPath.close()
-                // Draw gradient underneath the active line segment
                 drawPath(
                     path = fillPath,
-                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.3f), Color.Transparent),
+                    brush = Brush.verticalGradient(
+                        colors = listOf(contentColor.copy(alpha = 0.30f), Color.Transparent),
                         startY = 0f,
                         endY = height
                     )
                 )
             }
 
-            // Draw the solid trace line on top
             drawPath(
                 path = path,
-                color = Color.Black.copy(alpha = 0.8f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                color = contentColor.copy(alpha = 0.85f),
+                style = Stroke(
                     width = 2.5.dp.toPx(),
-                    join = androidx.compose.ui.graphics.StrokeJoin.Round,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    join = StrokeJoin.Round,
+                    cap = StrokeCap.Round
                 )
             )
         }
@@ -435,24 +649,24 @@ fun SignalChart(history: List<Int?>) {
 }
 
 @Composable
-fun AnimatedSplashScreen() {
+fun AnimatedSplashScreen(onSkip: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clickable(onClick = onSkip)
             .padding(16.dp),
-        contentAlignment = androidx.compose.ui.Alignment.Center
+        contentAlignment = Alignment.Center
     ) {
         Column(
-            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Simple animated logo using scale
             val infiniteTransition = rememberInfiniteTransition(label = "pulse")
             val scale by infiniteTransition.animateFloat(
                 initialValue = 1f,
                 targetValue = 1.2f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(1000),
+                    animation = tween(900),
                     repeatMode = RepeatMode.Reverse
                 ),
                 label = "scale"
@@ -462,18 +676,18 @@ fun AnimatedSplashScreen() {
                 text = "📡",
                 fontSize = 80.sp * scale
             )
-            
+
             Spacer(modifier = Modifier.height(24.dp))
-            
+
             Text(
                 "Android Signals",
                 style = MaterialTheme.typography.headlineLarge,
                 color = MaterialTheme.colorScheme.primary,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                fontWeight = FontWeight.Bold
             )
-            
+
             Spacer(modifier = Modifier.height(8.dp))
-            
+
             Text(
                 "by craftbeers.app",
                 style = MaterialTheme.typography.titleMedium,
